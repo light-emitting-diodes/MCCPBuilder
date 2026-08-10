@@ -49,6 +49,7 @@ public sealed class LauncherPublisherService
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
+            RemoveInheritedBuildHostEnvironment(startInfo);
             startInfo.ArgumentList.Add("publish");
             startInfo.ArgumentList.Add(launcherProject);
             startInfo.ArgumentList.Add("-c");
@@ -129,6 +130,42 @@ public sealed class LauncherPublisherService
         return File.Exists(installedDotNet) ? installedDotNet : "dotnet";
     }
 
-    private static string Abbreviate(string value) =>
-        value.Length <= 2000 ? value : value[^2000..];
+    private static void RemoveInheritedBuildHostEnvironment(
+        ProcessStartInfo startInfo)
+    {
+        string[] inheritedBuildHostVariables =
+        [
+            "MSBUILD_EXE_PATH",
+            "MSBuildExtensionsPath",
+            "MSBuildExtensionsPath32",
+            "MSBuildExtensionsPath64",
+            "MSBuildSDKsPath",
+            "MSBuildToolsPath",
+            "MSBuildToolsPath32",
+            "MSBuildToolsRoot",
+            "DOTNET_HOST_PATH",
+            "DOTNET_MSBUILD_SDK_RESOLVER_CLI_DIR",
+            "DOTNET_MSBUILD_SDK_RESOLVER_SDKS_DIR",
+            "DOTNET_MSBUILD_SDK_RESOLVER_SDKS_VER"
+        ];
+        foreach (var variable in inheritedBuildHostVariables)
+        {
+            startInfo.Environment.Remove(variable);
+        }
+    }
+
+    private static string Abbreviate(string value)
+    {
+        const int sectionLength = 3500;
+        if (value.Length <= sectionLength * 2)
+        {
+            return value;
+        }
+
+        return value[..sectionLength] +
+               Environment.NewLine +
+               "...（中间构建输出已省略）..." +
+               Environment.NewLine +
+               value[^sectionLength..];
+    }
 }

@@ -94,13 +94,18 @@ public sealed class OfficialGameInstallService
             ? ResolveInside(appRoot, options.ForgeBrandingJar)
             : "";
         var marker = await ReadMarkerAsync(markerPath, cancellationToken);
+        var assetsAreCurrent = await AssetSetIsCurrentAsync(
+            root,
+            minecraftRoot,
+            cancellationToken);
         if (await MarkerIsCurrentAsync(
                 marker,
                 installationStateHash,
                 downloads,
                 forgeInstallerPlan,
                 brandingJar,
-                cancellationToken))
+                cancellationToken) &&
+            assetsAreCurrent)
         {
             progress?.Report(new("官方 Minecraft/Forge 文件已就绪。", 0, 0, true));
             return;
@@ -108,7 +113,8 @@ public sealed class OfficialGameInstallService
 
         var mustInstallAssets = !HasCurrentInstallationState(
             marker,
-            installationStateHash);
+            installationStateHash) ||
+            !assetsAreCurrent;
         if (options.CustomizeForgeBranding)
         {
             var brandingUri = CreateForgeUniversalUri(minecraftRoot, brandingJar);
@@ -499,6 +505,84 @@ public sealed class OfficialGameInstallService
         if (!failures.IsEmpty)
         {
             throw new AggregateException("Mojang 资源文件下载失败。", failures);
+        }
+    }
+
+    internal static async Task<bool> AssetSetIsCurrentAsync(
+        JsonElement root,
+        string minecraftRoot,
+        CancellationToken cancellationToken = default)
+    {
+        if (!root.TryGetProperty("assetIndex", out var assetIndex) ||
+            !assetIndex.TryGetProperty("id", out var idProperty))
+        {
+            return false;
+        }
+
+        var indexId = Path.GetFileName(idProperty.GetString());
+        if (string.IsNullOrWhiteSpace(indexId))
+        {
+            return false;
+        }
+
+        var indexPath = Path.Combine(
+            minecraftRoot,
+            "assets",
+            "indexes",
+            indexId + ".json");
+        var indexDownload = ReadDownload(
+            assetIndex,
+            indexPath,
+            indexId + ".json");
+        if (!await FileMatchesAsync(indexDownload, cancellationToken))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var index = JsonDocument.Parse(
+                await File.ReadAllTextAsync(indexPath, cancellationToken));
+            if (!index.RootElement.TryGetProperty("objects", out var objects) ||
+                objects.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            foreach (var entry in objects.EnumerateObject())
+            {
+                if (!entry.Value.TryGetProperty("hash", out var hashProperty) ||
+                    !entry.Value.TryGetProperty("size", out var sizeProperty))
+                {
+                    return false;
+                }
+
+                var hash = hashProperty.GetString() ?? "";
+                if (hash.Length != 40 ||
+                    hash.Any(character => !Uri.IsHexDigit(character)) ||
+                    !sizeProperty.TryGetInt64(out var size) ||
+                    size < 0)
+                {
+                    return false;
+                }
+
+                var file = new FileInfo(Path.Combine(
+                    minecraftRoot,
+                    "assets",
+                    "objects",
+                    hash[..2],
+                    hash));
+                if (!file.Exists || file.Length != size)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
         }
     }
 
